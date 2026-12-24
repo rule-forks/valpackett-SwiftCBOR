@@ -1,7 +1,4 @@
 struct AnyCodingKey: CodingKey, Equatable {
-    var stringValue: String {
-        get { self._stringValue ?? "_do_not_use_this_string_value_use_the_int_value_instead_" }
-    }
 
     var _stringValue: String?
     var intValue: Int?
@@ -23,22 +20,6 @@ struct AnyCodingKey: CodingKey, Equatable {
             self.init(stringValue: base.stringValue)
         }
     }
-
-    func key<K: CodingKey>() -> K {
-        if let intValue = self.intValue {
-            guard let key = K(intValue: intValue) else {
-                preconditionFailure("CodingKey \(K.self) failed to initialize with intValue: \(intValue)")
-            }
-            return key
-        } else if let stringValue = self._stringValue {
-            guard let key = K(stringValue: stringValue) else {
-                preconditionFailure("CodingKey \(K.self) failed to initialize with stringValue: \(stringValue)")
-            }
-            return key
-        } else {
-            preconditionFailure("AnyCodingKey created without a string or int value")
-        }
-    }
 }
 
 extension AnyCodingKey: Hashable {
@@ -48,7 +29,7 @@ extension AnyCodingKey: Hashable {
 }
 
 extension AnyCodingKey: Encodable {
-    func encode(to encoder: Encoder) throws {
+    func encode(to encoder: any Encoder) throws {
         var container = encoder.singleValueContainer()
         if let intValue = self.intValue {
             try container.encode(intValue)
@@ -67,7 +48,7 @@ extension AnyCodingKey: Encodable {
 }
 
 extension AnyCodingKey: Decodable {
-    init(from decoder: Decoder) throws {
+    init(from decoder: any Decoder) throws {
         let value = try decoder.singleValueContainer()
         if let intValue = try? value.decode(Int.self) {
             self._stringValue = nil
@@ -83,6 +64,28 @@ extension AnyCodingKey: Decodable {
                     debugDescription: "Expected an Int or a String key"
                 )
             )
+        }
+    }
+}
+
+extension AnyCodingKey {
+    var stringValue: String {
+        self._stringValue ?? "_do_not_use_this_string_value_use_the_int_value_instead_"
+    }
+
+    func key<K: CodingKey>() -> K {
+        if let intValue = self.intValue {
+            guard let key = K(intValue: intValue) else {
+                preconditionFailure("CodingKey \(K.self) failed to initialize with intValue: \(intValue)")
+            }
+            return key
+        } else if let stringValue = self._stringValue {
+            guard let key = K(stringValue: stringValue) else {
+                preconditionFailure("CodingKey \(K.self) failed to initialize with stringValue: \(stringValue)")
+            }
+            return key
+        } else {
+            preconditionFailure("AnyCodingKey created without a string or int value")
         }
     }
 }

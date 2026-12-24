@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 public class CodableCBOREncoder {
     public var useStringKeys: Bool = false
@@ -57,8 +57,8 @@ public class CodableCBOREncoder {
 
     public init() {}
 
-    public func encode(_ value: Encodable) throws -> Data {
-        let encoder = _CBOREncoder(options: self.options)
+    public func encode(_ value: any Encodable) throws -> Data {
+        let encoder = _CBOREncoder(context: CodingContext(options: self.options))
         if let dateVal = value as? Date {
             return Data(CBOR.encodeDate(dateVal, options: self.options.toCBOROptions()))
         } else if let dataVal = value as? Data {
@@ -66,7 +66,7 @@ public class CodableCBOREncoder {
         }
         if options.forbidNonStringMapKeys {
             if let dict = value as? Dictionary<AnyHashable, Any?> {
-                guard let _ = dict as? Dictionary<String, Any?> else {
+                guard dict is Dictionary<String, Any?> else {
                     throw CBOREncoderError.nonStringKeyInMap
                 }
             }
@@ -87,11 +87,13 @@ public class CodableCBOREncoder {
 }
 
 final class _CBOREncoder {
-    var codingPath: [CodingKey] = []
+    let context: CodingContext<CodableCBOREncoder._Options>
 
-    var userInfo: [CodingUserInfoKey : Any] = [:]
+    var codingPath: [any CodingKey] { context.codingPath }
 
-    fileprivate var container: CBOREncodingContainer? {
+    var userInfo: [CodingUserInfoKey: Any] { context.userInfo }
+
+    fileprivate var container: (any CBOREncodingContainer)? {
         willSet {
             precondition(self.container == nil)
         }
@@ -101,10 +103,8 @@ final class _CBOREncoder {
         return container?.data ?? Data()
     }
 
-    let options: CodableCBOREncoder._Options
-
-    init(options: CodableCBOREncoder._Options = CodableCBOREncoder._Options()) {
-        self.options = options
+    init(context: CodingContext<CodableCBOREncoder._Options>) {
+        self.context = context
     }
 }
 
@@ -114,32 +114,30 @@ extension _CBOREncoder: Encoder {
     }
 
     func container<Key: CodingKey>(keyedBy type: Key.Type) -> KeyedEncodingContainer<Key> {
-        if let container = self.container as? AnyKeyedContainer {
-            let container = KeyedContainer<Key>(storage: container.storage, codingPath: self.codingPath, userInfo: self.userInfo, options: self.options)
-            return KeyedEncodingContainer(container)
-        } else {
-            assertCanCreateContainer()
-            
-            let container = KeyedContainer<Key>(codingPath: self.codingPath, userInfo: self.userInfo, options: self.options)
-            self.container = container
-            
-            return KeyedEncodingContainer(container)
+        if let container = self.container as? any AnyKeyedContainer {
+            return KeyedEncodingContainer(KeyedContainer<Key>(storage: container.storage, context: self.context))
         }
-    }
-
-    func unkeyedContainer() -> UnkeyedEncodingContainer {
         assertCanCreateContainer()
 
-        let container = UnkeyedContainer(codingPath: self.codingPath, userInfo: self.userInfo, options: self.options)
+        let container = KeyedContainer<Key>(context: self.context)
+        self.container = container
+
+        return KeyedEncodingContainer(container)
+    }
+
+    func unkeyedContainer() -> any UnkeyedEncodingContainer {
+        assertCanCreateContainer()
+
+        let container = UnkeyedContainer(context: self.context)
         self.container = container
 
         return container
     }
 
-    func singleValueContainer() -> SingleValueEncodingContainer {
+    func singleValueContainer() -> any SingleValueEncodingContainer {
         assertCanCreateContainer()
 
-        let container = SingleValueContainer(codingPath: self.codingPath, userInfo: self.userInfo, options: self.options)
+        let container = SingleValueContainer(context: self.context)
         self.container = container
 
         return container

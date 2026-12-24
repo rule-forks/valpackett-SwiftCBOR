@@ -12,15 +12,16 @@ extension _CBOREncoder {
             }
         }
 
-        var codingPath: [CodingKey]
-        var userInfo: [CodingUserInfoKey: Any]
+        let context: CodingContext<CodableCBOREncoder._Options>
 
-        let options: CodableCBOREncoder._Options
+        var codingPath: [any CodingKey] { context.codingPath }
 
-        init(codingPath: [CodingKey], userInfo: [CodingUserInfoKey : Any], options: CodableCBOREncoder._Options) {
-            self.codingPath = codingPath
-            self.userInfo = userInfo
-            self.options = options
+        var userInfo: [CodingUserInfoKey: Any] { context.userInfo }
+
+        var options: CodableCBOREncoder._Options { context.options }
+
+        init(context: CodingContext<CodableCBOREncoder._Options>) {
+            self.context = context
         }
     }
 }
@@ -152,10 +153,12 @@ extension _CBOREncoder.SingleValueContainer: SingleValueEncodingContainer {
         switch value {
         case let data as Data:
             try self.encodeData(data)
+
         case let date as Date:
             try self.encodeDate(date)
+
         default:
-            let encoder = _CBOREncoder(options: self.options)
+            let encoder = _CBOREncoder(context: CodingContext(options: self.options))
             try value.encode(to: encoder)
             self.storage.append(encoder.data)
         }

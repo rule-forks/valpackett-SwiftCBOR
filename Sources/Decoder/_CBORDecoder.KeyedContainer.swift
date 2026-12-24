@@ -3,38 +3,28 @@ import Foundation
 extension _CBORDecoder {
     final class KeyedContainer<Key: CodingKey> {
 
-        // This is non-nil once nestedContainers() has been called once, and if the data is valid
-        var _nestedContainers: [AnyCodingKey: CBORDecodingContainer]? = nil
+        var _nestedContainers: [AnyCodingKey: any CBORDecodingContainer]? = nil
 
-        // This is non-nil once count() has been called once, and if the data is valid
         var _count: Int?
 
         var data: ArraySlice<UInt8>
         var index: Data.Index
-        var codingPath: [CodingKey]
-        var userInfo: [CodingUserInfoKey: Any]
-        let options: CodableCBORDecoder._Options
-        let currentDepth: Int
+        let context: CodingContext<CodableCBORDecoder._Options>
 
-        init(data: ArraySlice<UInt8>, codingPath: [CodingKey], userInfo: [CodingUserInfoKey : Any], options: CodableCBORDecoder._Options, currentDepth: Int = 0) {
-            self.codingPath = codingPath
-            self.userInfo = userInfo
+        init(data: ArraySlice<UInt8>, context: CodingContext<CodableCBORDecoder._Options>) {
+            self.context = context
             self.data = data
             self.index = self.data.startIndex
-            self.options = options
-            self.currentDepth = currentDepth
         }
 
         func checkCanDecodeValue(forKey key: Key) throws {
-            // Look the key up directly rather than through contains(_:), so that a malformed
-            // map reports the error that caused it instead of a missing key.
             guard try self.nestedContainers().keys.contains(anyCodingKeyForKey(key)) else {
                 let context = DecodingError.Context(codingPath: self.codingPath, debugDescription: "key not found: \(key)")
                 throw DecodingError.keyNotFound(key, context)
             }
         }
 
-        func nestedContainers() throws -> [AnyCodingKey: CBORDecodingContainer] {
+        func nestedContainers() throws -> [AnyCodingKey: any CBORDecodingContainer] {
             if let nestedContainers = self._nestedContainers {
                 return nestedContainers
             }
@@ -47,18 +37,21 @@ extension _CBORDecoder {
                 return nestedContainers
             }
 
-            let unkeyedContainer = UnkeyedContainer(data: self.data.suffix(from: self.index), codingPath: self.codingPath, userInfo: self.userInfo, options: self.options, currentDepth: self.currentDepth)
+            let unkeyedContainer = UnkeyedContainer(
+                data: self.data.suffix(from: self.index),
+                context: self.context
+            )
             unkeyedContainer.count = count * 2
 
-            let containers = try unkeyedContainer.nestedContainers()
-            let nestedContainers = try self.keyedContainers(from: containers)
+            let nestedContainers = try self.keyedContainers(of: unkeyedContainer, untilBreak: false)
 
             self.index = unkeyedContainer.index
             self._nestedContainers = nestedContainers
             return nestedContainers
         }
 
-        private func keyedContainers(from containers: [CBORDecodingContainer]) throws -> [AnyCodingKey: CBORDecodingContainer] {
+        private func keyedContainers(of items: UnkeyedContainer, untilBreak: Bool) throws -> [AnyCodingKey: any CBORDecodingContainer] {
+            let containers = try untilBreak ? items.readContainersUntilBreak() : items.nestedContainers()
             guard containers.count.isMultiple(of: 2) else {
                 throw DecodingError.dataCorrupted(
                     DecodingError.Context(
@@ -68,18 +61,19 @@ extension _CBORDecoder {
                 )
             }
 
-            var nestedContainers: [AnyCodingKey: CBORDecodingContainer] = [:]
+            var nestedContainers: [AnyCodingKey: any CBORDecodingContainer] = [:]
             var iterator = containers.makeIterator()
 
             for _ in 0..<containers.count / 2 {
                 guard let keyContainer = iterator.next() as? _CBORDecoder.SingleValueContainer,
-                    let container = iterator.next() else {
-                        throw DecodingError.dataCorrupted(
-                            DecodingError.Context(
-                                codingPath: self.codingPath,
-                                debugDescription: "Malformed map data: expected a key and a value for each entry"
-                            )
+                    let container = iterator.next()
+                else {
+                    throw DecodingError.dataCorrupted(
+                        DecodingError.Context(
+                            codingPath: self.codingPath,
+                            debugDescription: "Malformed map data: expected a key and a value for each entry"
                         )
+                    )
                 }
 
                 let keyVal: AnyCodingKey
@@ -103,19 +97,18 @@ extension _CBORDecoder {
 
             let format = try self.readByte()
             switch format {
-            case 0xa0...0xb7: count = Int(format & 0x1F)
-            case 0xb8: count = Int(try read(UInt8.self))
-            case 0xb9: count = Int(try read(UInt16.self))
-            case 0xba: count = Int(try read(UInt32.self))
-            case 0xbb: count = Int(try read(UInt64.self))
+            case 0xa0...0xbb: count = Int(min(try self.readArgument(format), UInt64(Int.max / 2)))
+
             case 0xbf:
-                // Build the entries directly instead of decoding the map once to count it and again to use it.
-                let unkeyedContainer = UnkeyedContainer(data: self.data.suffix(from: self.index), codingPath: self.codingPath, userInfo: self.userInfo, options: self.options, currentDepth: self.currentDepth)
-                let containers = try unkeyedContainer.readContainersUntilBreak()
-                let nestedContainers = try self.keyedContainers(from: containers)
+                let unkeyedContainer = UnkeyedContainer(
+                    data: self.data.suffix(from: self.index),
+                    context: self.context
+                )
+                let nestedContainers = try self.keyedContainers(of: unkeyedContainer, untilBreak: true)
                 self.index = unkeyedContainer.index
                 self._nestedContainers = nestedContainers
                 count = nestedContainers.count
+
             default:
                 let context = DecodingError.Context(
                     codingPath: self.codingPath,
@@ -148,14 +141,18 @@ extension _CBORDecoder.KeyedContainer: KeyedDecodingContainerProtocol {
     func decodeNil(forKey key: Key) throws -> Bool {
         let container = try self.nestedContainers()[anyCodingKeyForKey(key)]
         switch container {
-        case is _CBORDecoder.SingleValueContainer:
-            return (container as! _CBORDecoder.SingleValueContainer).decodeNil()
-        case is _CBORDecoder.UnkeyedContainer:
-            return try (container as! _CBORDecoder.UnkeyedContainer).decodeNil()
-        case is _CBORDecoder.KeyedContainer<AnyCodingKey>:
-            return try (container as! _CBORDecoder.KeyedContainer<AnyCodingKey>).decodeNil(forKey: anyCodingKeyForKey(key))
+        case let container as _CBORDecoder.SingleValueContainer:
+            return container.decodeNil()
+
+        case let container as _CBORDecoder.UnkeyedContainer:
+            return try container.decodeNil()
+
+        case let container as _CBORDecoder.KeyedContainer<AnyCodingKey>:
+            return try container.decodeNil(forKey: anyCodingKeyForKey(key))
+
         case nil:
             return false
+
         default:
             let context = DecodingError.Context(codingPath: self.codingPath, debugDescription: "cannot decode nil for key: \(key)")
             throw DecodingError.typeMismatch(Any?.self, context)
@@ -169,13 +166,10 @@ extension _CBORDecoder.KeyedContainer: KeyedDecodingContainerProtocol {
             let context = DecodingError.Context(codingPath: self.codingPath, debugDescription: "key not found: \(key)")
             throw DecodingError.keyNotFound(key, context)
         }
-        let innerDecoder = _CBORDecoder(data: container.data, options: self.options, currentDepth: self.currentDepth + 1)
-        innerDecoder.codingPath = self.codingPath + [key]
-        innerDecoder.userInfo = self.userInfo
-        return try innerDecoder.decode(type)
+        return try _CBORDecoder(data: container.data, context: self.context.deeper().nested(at: key)).decode(type)
     }
 
-    func nestedUnkeyedContainer(forKey key: Key) throws -> UnkeyedDecodingContainer {
+    func nestedUnkeyedContainer(forKey key: Key) throws -> any UnkeyedDecodingContainer {
         try checkCanDecodeValue(forKey: key)
 
         guard let unkeyedContainer = try self.nestedContainers()[anyCodingKeyForKey(key)] as? _CBORDecoder.UnkeyedContainer else {
@@ -193,23 +187,21 @@ extension _CBORDecoder.KeyedContainer: KeyedDecodingContainerProtocol {
         }
         let container = _CBORDecoder.KeyedContainer<NestedKey>(
             data: anyCodingKeyedContainer.data,
-            codingPath: anyCodingKeyedContainer.codingPath,
-            userInfo: anyCodingKeyedContainer.userInfo,
-            options: anyCodingKeyedContainer.options,
-            currentDepth: anyCodingKeyedContainer.currentDepth
+            context: anyCodingKeyedContainer.context
         )
         return KeyedDecodingContainer(container)
     }
 
-    func superDecoder() throws -> Decoder {
-        return _CBORDecoder(data: self.data, options: self.options, currentDepth: self.currentDepth + 1)
+    func superDecoder() throws -> any Decoder {
+        return _CBORDecoder(data: self.data, context: self.superContext)
     }
 
-    func superDecoder(forKey key: Key) throws -> Decoder {
-        let decoder = _CBORDecoder(data: self.data, options: self.options, currentDepth: self.currentDepth + 1)
-        decoder.codingPath = [key]
+    func superDecoder(forKey key: Key) throws -> any Decoder {
+        return _CBORDecoder(data: self.data, context: self.superContext.nested(at: key))
+    }
 
-        return decoder
+    private var superContext: CodingContext<CodableCBORDecoder._Options> {
+        CodingContext(options: self.options, currentDepth: self.context.currentDepth + 1)
     }
 
     fileprivate func anyCodingKeyForKey(_ key: Key) -> AnyCodingKey {

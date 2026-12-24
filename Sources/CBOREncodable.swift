@@ -1,18 +1,12 @@
 #if canImport(Foundation)
-import Foundation
+    public import Foundation
 #endif
 
 public protocol CBOREncodable {
-    /// Optional function that can potentially serve as an opportunity to optimize encoding.
     func encode(options: CBOROptions) -> [UInt8]
 
-    /// Encodes the value by appending its bytes to a shared output buffer.
-    ///
-    /// The default implementation calls `encode(options:)` and appends the result. Types can
-    /// implement this method directly to avoid creating a temporary array for each value.
     func encode(into output: inout [UInt8], options: CBOROptions)
 
-    /// Required function that returns the appropriate `CBOR` variant for a `CBOREncodable`-conforming value.
     func toCBOR(options: CBOROptions) -> CBOR
 }
 
@@ -27,7 +21,6 @@ extension CBOREncodable {
 }
 
 extension CBOR: CBOREncodable {
-    /// Encodes a wrapped CBOR value.
     public func encode(options: CBOROptions = CBOROptions()) -> [UInt8] {
         withCBOROutput { self.encode(into: &$0, options: options) }
     }
@@ -79,25 +72,17 @@ extension Int32: CBOREncodable {
 
 extension Int64: CBOREncodable {
     public func encode(options: CBOROptions = CBOROptions()) -> [UInt8] {
-        if (self < 0) {
-            return CBOR.encodeNegativeInt(self)
-        } else {
-            return CBOR.encodeVarUInt(UInt64(self))
-        }
+        return withCBOROutput { self.encode(into: &$0, options: options) }
     }
 
     public func toCBOR(options: CBOROptions = CBOROptions()) -> CBOR {
-        if self < 0 {
-            return CBOR.negativeInt(~UInt64(bitPattern: self))
-        } else {
-            return CBOR.unsignedInt(UInt64(self))
-        }
+        self < 0 ? CBOR.negativeInt(~UInt64(bitPattern: self)) : CBOR.unsignedInt(UInt64(self))
     }
 }
 
 extension UInt: CBOREncodable {
     public func encode(options: CBOROptions = CBOROptions()) -> [UInt8] {
-        return CBOR.encodeVarUInt(UInt64(self))
+        return withCBOROutput { self.encode(into: &$0, options: options) }
     }
 
     public func toCBOR(options: CBOROptions = CBOROptions()) -> CBOR {
@@ -107,7 +92,7 @@ extension UInt: CBOREncodable {
 
 extension UInt8: CBOREncodable {
     public func encode(options: CBOROptions = CBOROptions()) -> [UInt8] {
-        return CBOR.encodeUInt8(self)
+        return withCBOROutput { self.encode(into: &$0, options: options) }
     }
 
     public func toCBOR(options: CBOROptions = CBOROptions()) -> CBOR {
@@ -232,23 +217,23 @@ extension NSNull: CBOREncodable {
 }
 
 #if canImport(Foundation)
-extension Date: CBOREncodable {
-    public func encode(options: CBOROptions = CBOROptions()) -> [UInt8] {
-        return CBOR.encodeDate(self, options: options)
+    extension Date: CBOREncodable {
+        public func encode(options: CBOROptions = CBOROptions()) -> [UInt8] {
+            return CBOR.encodeDate(self, options: options)
+        }
+
+        public func toCBOR(options: CBOROptions = CBOROptions()) -> CBOR {
+            return CBOR.date(self)
+        }
     }
 
-    public func toCBOR(options: CBOROptions = CBOROptions()) -> CBOR {
-        return CBOR.date(self)
-    }
-}
+    extension Data: CBOREncodable {
+        public func encode(options: CBOROptions = CBOROptions()) -> [UInt8] {
+            return CBOR.encodeData(self, options: options)
+        }
 
-extension Data: CBOREncodable {
-    public func encode(options: CBOROptions = CBOROptions()) -> [UInt8] {
-        return CBOR.encodeData(self, options: options)
+        public func toCBOR(options: CBOROptions = CBOROptions()) -> CBOR {
+            return CBOR.byteString([UInt8](self))
+        }
     }
-
-    public func toCBOR(options: CBOROptions = CBOROptions()) -> CBOR {
-        return CBOR.byteString(self.withUnsafeBytes { Array($0) })
-    }
-}
 #endif

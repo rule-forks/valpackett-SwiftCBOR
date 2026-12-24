@@ -1,6 +1,7 @@
-import Foundation
+public import Foundation
+import IETF_RFC_8949
 
-final public class CodableCBORDecoder {
+public final class CodableCBORDecoder {
     public var useStringKeys: Bool = false
     public var dateStrategy: DateStrategy = .taggedAsEpochTimestamp
     public var maximumDepth: Int = .max
@@ -35,33 +36,33 @@ final public class CodableCBORDecoder {
 
     public init() {}
 
-    public var userInfo: [CodingUserInfoKey : Any] = [:]
+    public var userInfo: [CodingUserInfoKey: Any] = [:]
 
     public func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         return try decode(type, from: ArraySlice([UInt8](data)))
     }
 
     public func decode<T: Decodable>(_ type: T.Type, from data: ArraySlice<UInt8>) throws -> T {
-        let decoder = _CBORDecoder(data: data, options: self.options)
-        decoder.userInfo = self.userInfo
         if type == Date.self {
-            guard let cbor = try? CBORDecoder(input: [UInt8](data), options: self.options.toCBOROptions()).decodeItem(),
-                case .date(let date) = cbor
+            guard let cbor = try? CBORDecoder(input: data, options: self.options.toCBOROptions()).decodeItem(),
+                case .date(let date) = cbor,
+                let value = date as? T
             else {
                 let context = DecodingError.Context(codingPath: [], debugDescription: "Unable to decode data for Date")
                 throw DecodingError.dataCorrupted(context)
             }
-            return date as! T
+            return value
         } else if type == Data.self {
-            guard let cbor = try? CBORDecoder(input: [UInt8](data), options: self.options.toCBOROptions()).decodeItem(),
-                case .byteString(let data) = cbor
+            guard let cbor = try? CBORDecoder(input: data, options: self.options.toCBOROptions()).decodeItem(),
+                case .byteString(let bytes) = cbor,
+                let value = Data(bytes) as? T
             else {
                 let context = DecodingError.Context(codingPath: [], debugDescription: "Unable to decode data for Data")
                 throw DecodingError.dataCorrupted(context)
             }
-            return Data(data) as! T
+            return value
         }
-        return try T(from: decoder)
+        return try T(from: _CBORDecoder(data: data, context: CodingContext(userInfo: self.userInfo, options: self.options)))
     }
 
     func setOptions(_ newOptions: _Options) {
@@ -72,39 +73,28 @@ final public class CodableCBORDecoder {
 }
 
 final class _CBORDecoder {
-    var codingPath: [CodingKey] = []
+    let context: CodingContext<CodableCBORDecoder._Options>
 
-    var userInfo: [CodingUserInfoKey : Any] = [:]
+    var codingPath: [any CodingKey] { context.codingPath }
 
-    var container: CBORDecodingContainer?
+    var userInfo: [CodingUserInfoKey: Any] { context.userInfo }
+
+    var container: (any CBORDecodingContainer)?
     fileprivate var data: ArraySlice<UInt8>
 
-    let options: CodableCBORDecoder._Options
-    var currentDepth: Int
-
-    init(data: ArraySlice<UInt8>, options: CodableCBORDecoder._Options, currentDepth: Int = 0) {
+    init(data: ArraySlice<UInt8>, context: CodingContext<CodableCBORDecoder._Options>) {
         self.data = data
-        self.options = options
-        self.currentDepth = currentDepth
+        self.context = context
     }
 }
 
 extension _CBORDecoder: Decoder {
     func container<Key: CodingKey>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> {
-        guard self.currentDepth < self.options.maximumDepth else {
-            let context = DecodingError.Context(
-                codingPath: self.codingPath,
-                debugDescription: "Maximum decoding depth of \(self.options.maximumDepth) exceeded"
-            )
-            throw DecodingError.dataCorrupted(context)
-        }
+        try ensureDepth()
 
         try ensureMap(self.data.first, keyType: Key.self)
 
-        let container = KeyedContainer<Key>(data: self.data, codingPath: self.codingPath, userInfo: self.userInfo, options: self.options, currentDepth: self.currentDepth)
-        // Build the containers for the entries up front, so that malformed data is reported
-        // here. The allKeys and contains(_:) accessors cannot throw, so an error that only
-        // surfaced there would be silently swallowed.
+        let container = KeyedContainer<Key>(data: self.data, context: self.context)
         _ = try container.nestedContainers()
         self.container = container
 
@@ -112,54 +102,58 @@ extension _CBORDecoder: Decoder {
     }
 
     func decode<T: Decodable>(_ type: T.Type) throws -> T {
-        if type == Data.self, let format = self.data.first, (0x40...0x5b).contains(format) {
-            // Foundation's Data initializer reads bytes one at a time from an unkeyed container.
-            let container = try self.makeUnkeyedContainer()
-            return try container.decodeByteString() as! T
+        if type == Data.self, let format = self.data.first, (0x40...0x5b).contains(format),
+            let data = try self.makeUnkeyedContainer().decodeByteString() as? T
+        {
+            return data
         }
         return try T(from: self)
     }
 
-    func unkeyedContainer() throws -> UnkeyedDecodingContainer {
+    func unkeyedContainer() throws -> any UnkeyedDecodingContainer {
         return try self.makeUnkeyedContainer()
     }
 
     private func makeUnkeyedContainer() throws -> UnkeyedContainer {
-        guard self.currentDepth < self.options.maximumDepth else {
-            let context = DecodingError.Context(
-                codingPath: self.codingPath,
-                debugDescription: "Maximum decoding depth of \(self.options.maximumDepth) exceeded"
-            )
-            throw DecodingError.dataCorrupted(context)
-        }
+        try ensureDepth()
 
         try ensureArray(self.data.first)
 
-        // Check if this is a byte string (0x40-0x5f) being decoded as an array
         let isByteString = (self.data.first ?? 0) >= 0x40 && (self.data.first ?? 0) <= 0x5f
 
-        let container = UnkeyedContainer(data: self.data, codingPath: self.codingPath, userInfo: self.userInfo, options: self.options, currentDepth: self.currentDepth, isByteString: isByteString)
+        let container = UnkeyedContainer(data: self.data, context: self.context, isByteString: isByteString)
         self.container = container
 
         return container
     }
 
-    func singleValueContainer() throws -> SingleValueDecodingContainer {
-        let container = SingleValueContainer(data: self.data, codingPath: self.codingPath, userInfo: self.userInfo, options: self.options, currentDepth: self.currentDepth)
+    func singleValueContainer() throws -> any SingleValueDecodingContainer {
+        let container = SingleValueContainer(data: self.data, context: self.context)
         self.container = container
 
         return container
+    }
+
+    private func ensureDepth() throws(DecodingError) {
+        guard context.currentDepth < context.options.maximumDepth else {
+            let failure = DecodingError.Context(
+                codingPath: self.codingPath,
+                debugDescription: "Maximum decoding depth of \(context.options.maximumDepth) exceeded"
+            )
+            throw DecodingError.dataCorrupted(failure)
+        }
     }
 
     func ensureMap<Key: CodingKey>(_ initialByte: UInt8?, keyType: Key.Type) throws {
         switch initialByte {
         case .some(0xa0...0xbf):
-            // all good, continue
             return
+
         case nil:
-            throw unexpectedEndOfDataError(codingPath: self.codingPath)
-        default:
-            let typeDescriptionOfByte = typeDescriptionFromByte(initialByte!) ?? "unknown"
+            throw self.context.unexpectedEndOfData
+
+        case .some(let byte):
+            let typeDescriptionOfByte = typeDescriptionFromByte(byte) ?? "unknown"
             let context = DecodingError.Context(
                 codingPath: self.codingPath,
                 debugDescription: "Expected map but found \(typeDescriptionOfByte)"
@@ -171,13 +165,13 @@ extension _CBORDecoder: Decoder {
     func ensureArray(_ initialByte: UInt8?) throws {
         switch initialByte {
         case .some(0x80...0x9f), .some(0x40...0x5f):
-            // all good, continue (arrays 0x80-0x9f and byte strings 0x40-0x5f)
-            // Byte strings can be decoded as arrays of UInt8
             return
+
         case nil:
-            throw unexpectedEndOfDataError(codingPath: self.codingPath)
-        default:
-            let typeDescriptionOfByte = typeDescriptionFromByte(initialByte!) ?? "unknown"
+            throw self.context.unexpectedEndOfData
+
+        case .some(let byte):
+            let typeDescriptionOfByte = typeDescriptionFromByte(byte) ?? "unknown"
             let context = DecodingError.Context(
                 codingPath: self.codingPath,
                 debugDescription: "Expected array but found \(typeDescriptionOfByte)"
@@ -188,36 +182,30 @@ extension _CBORDecoder: Decoder {
 }
 
 protocol CBORDecodingContainer: AnyObject {
-    var codingPath: [CodingKey] { get set }
-
-    var userInfo: [CodingUserInfoKey : Any] { get }
+    var context: CodingContext<CodableCBORDecoder._Options> { get }
 
     var data: ArraySlice<UInt8> { get set }
     var index: Data.Index { get set }
 }
 
 extension CBORDecodingContainer {
+    var codingPath: [any CodingKey] { context.codingPath }
+
+    var userInfo: [CodingUserInfoKey: Any] { context.userInfo }
+
+    var options: CodableCBORDecoder._Options { context.options }
+
     func readByte() throws -> UInt8 {
         guard self.index < self.data.endIndex else {
-            throw unexpectedEndOfDataError(codingPath: self.codingPath)
+            throw self.context.unexpectedEndOfData
         }
         defer { self.index += 1 }
         return self.data[self.index]
     }
 
-    func read(_ length: Int) throws -> Data {
-        let nextIndex = self.index.advanced(by: length)
-        guard nextIndex <= self.data.endIndex else {
-            throw unexpectedEndOfDataError(codingPath: self.codingPath)
-        }
-        defer { self.index = nextIndex }
-
-        return Data(Array(self.data[self.index..<(nextIndex)]))
-    }
-
     func peekByte() throws -> UInt8 {
         guard self.index < self.data.endIndex else {
-            throw unexpectedEndOfDataError(codingPath: self.codingPath)
+            throw self.context.unexpectedEndOfData
         }
         return self.data[self.index]
     }
@@ -225,30 +213,25 @@ extension CBORDecodingContainer {
     func peek(_ length: Int) throws -> ArraySlice<UInt8> {
         let nextIndex = self.index.advanced(by: length)
         guard nextIndex <= self.data.endIndex else {
-            throw unexpectedEndOfDataError(codingPath: self.codingPath)
+            throw self.context.unexpectedEndOfData
         }
 
         return self.data[self.index..<(nextIndex)]
     }
 
-    func read<T: FixedWidthInteger>(_ type: T.Type) throws -> T {
-        let stride = MemoryLayout<T>.stride
-        let nextIndex = self.index.advanced(by: stride)
-        guard nextIndex <= self.data.endIndex else {
-            throw unexpectedEndOfDataError(codingPath: self.codingPath)
-        }
-        var result: T = 0
-        for byte in self.data[self.index..<nextIndex] {
-            result = (result << 8) | T(byte)
-        }
-        self.index = nextIndex
-        return result
-    }
-}
+    func readArgument(_ format: UInt8) throws -> UInt64 {
+        let bytes = try self.peek(argumentSize(format))
+        self.index += bytes.count
+        switch try IETF.RFC.`8949`.Token(initial: format, argument: bytes) {
+        case .bytes(.definite(let argument)), .array(.definite(let argument)), .map(.definite(let argument)):
+            return argument.value
 
-func unexpectedEndOfDataError(codingPath: [CodingKey]) -> DecodingError {
-    let context = DecodingError.Context(codingPath: codingPath, debugDescription: "Unexpected end of data")
-    return DecodingError.dataCorrupted(context)
+        default:
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: self.codingPath, debugDescription: "Invalid format: \(format)")
+            )
+        }
+    }
 }
 
 func typeDescriptionFromByte(_ byte: UInt8) -> String? {
@@ -264,6 +247,7 @@ func typeDescriptionFromByte(_ byte: UInt8) -> String? {
     case 0xf4, 0xf5: return "boolean"
     case 0xf6: return "null"
     case 0xf8...0xfb: return "float"
+
     default:
         return nil
     }

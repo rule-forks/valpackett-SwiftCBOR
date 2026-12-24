@@ -2,52 +2,32 @@ import Foundation
 
 extension _CBORDecoder {
     final class UnkeyedContainer {
-        var codingPath: [CodingKey]
+        let context: CodingContext<CodableCBORDecoder._Options>
 
-        var nestedCodingPath: [CodingKey] {
-            return self.codingPath + [AnyCodingKey(intValue: self.isReadingUntilBreak ? self.currentIndex : (self.count ?? 0))]
+        var nestedContext: CodingContext<CodableCBORDecoder._Options> {
+            self.context.nested(at: AnyCodingKey(intValue: self.isReadingUntilBreak ? self.currentIndex : (self.count ?? 0)))
         }
-
-        var userInfo: [CodingUserInfoKey: Any]
 
         var data: ArraySlice<UInt8>
         var index: Data.Index
 
-        let options: CodableCBORDecoder._Options
-        let currentDepth: Int
-
-        // Track if this is a byte string being decoded as an array
         let isByteString: Bool
 
         lazy var count: Int? = {
             do {
-                let format = try self.readByte()
+                let format = try readByte()
                 switch format {
-                case 0x80...0x97 :
-                    return Int(format & 0x1F)
-                case 0x98:
-                    return Int(try read(UInt8.self))
-                case 0x99:
-                    return Int(try read(UInt16.self))
-                case 0x9a:
-                    return Int(try read(UInt32.self))
-                case 0x9b:
-                    return Int(try read(UInt64.self))
+                case 0x80...0x9b:
+                    return Int(clamping: try readArgument(format))
+
                 case 0x9f:
-                    let containers = try self.readContainersUntilBreak()
-                    self._nestedContainers = containers
+                    let containers = try readContainersUntilBreak()
+                    _nestedContainers = containers
                     return containers.count
-                // Byte strings (0x40-0x5f) - return length so they can be decoded as arrays
-                case 0x40...0x57:
-                    return Int(format & 0x1F)
-                case 0x58:
-                    return Int(try read(UInt8.self))
-                case 0x59:
-                    return Int(try read(UInt16.self))
-                case 0x5a:
-                    return Int(exactly: try read(UInt32.self))
-                case 0x5b:
-                    return Int(exactly: try read(UInt64.self))
+
+                case 0x40...0x5b:
+                    return Int(exactly: try readArgument(format))
+
                 default:
                     return nil
                 }
@@ -58,12 +38,12 @@ extension _CBORDecoder {
 
         var currentIndex: Int = 0
 
-        private var _nestedContainers: [CBORDecodingContainer]?
+        private var _nestedContainers: [any CBORDecodingContainer]?
         private var isReadingUntilBreak = false
 
         func decodeByteString() throws -> Data {
             guard let count = self.count, count <= self.data.endIndex - self.index else {
-                throw unexpectedEndOfDataError(codingPath: self.codingPath)
+                throw self.context.unexpectedEndOfData
             }
             let start = self.index
             self.index += count
@@ -71,11 +51,7 @@ extension _CBORDecoder {
             return Data(self.data[start..<self.index])
         }
 
-        /// The containers for the items of this array.
-        ///
-        /// Building them can fail on malformed data, in which case the error is thrown to the
-        /// caller rather than trapping the process.
-        func nestedContainers() throws -> [CBORDecodingContainer] {
+        func nestedContainers() throws -> [any CBORDecodingContainer] {
             if let cached = self._nestedContainers {
                 return cached
             }
@@ -89,38 +65,27 @@ extension _CBORDecoder {
                 return cached
             }
 
-            var containers: [CBORDecodingContainer] = []
+            var containers: [any CBORDecodingContainer] = []
 
-            // Check if this container was created for a byte string
             if self.isByteString {
-                // Byte string: treat each byte as a UInt8 array element
-                // Note: self.count has already consumed the format byte and length,
-                // so self.index now points to the first content byte
 
                 for _ in 0..<count {
                     let byte = try self.readByte()
 
-                    // Wrap byte in proper CBOR encoding for UInt8
                     let cborBytes: [UInt8]
                     if byte < 24 {
-                        // Small integers 0-23 encode directly
                         cborBytes = [byte]
                     } else {
-                        // Larger integers use 0x18 prefix
                         cborBytes = [0x18, byte]
                     }
 
                     let container = _CBORDecoder.SingleValueContainer(
                         data: cborBytes[...],
-                        codingPath: self.nestedCodingPath,
-                        userInfo: self.userInfo,
-                        options: self.options,
-                        currentDepth: self.currentDepth
+                        context: self.nestedContext
                     )
                     containers.append(container)
                 }
             } else {
-                // Normal array: decode each element
                 for _ in 0..<count {
                     let container = try self.decodeContainer()
                     containers.append(container)
@@ -131,8 +96,7 @@ extension _CBORDecoder {
             return containers
         }
 
-        /// The container for the item at the given index.
-        func nestedContainer(at index: Int) throws -> CBORDecodingContainer {
+        func nestedContainer(at index: Int) throws -> any CBORDecodingContainer {
             let containers = try self.nestedContainers()
             guard index < containers.count else {
                 throw DecodingError.dataCorruptedError(in: self, debugDescription: "Unexpected end of data")
@@ -140,11 +104,11 @@ extension _CBORDecoder {
             return containers[index]
         }
 
-        func readContainersUntilBreak() throws -> [CBORDecodingContainer] {
+        func readContainersUntilBreak() throws -> [any CBORDecodingContainer] {
             self.isReadingUntilBreak = true
             defer { self.isReadingUntilBreak = false }
 
-            var containers: [CBORDecodingContainer] = []
+            var containers: [any CBORDecodingContainer] = []
             while true {
                 guard self.index < self.data.endIndex else {
                     throw DecodingError.dataCorruptedError(in: self, debugDescription: "Unexpected end of data")
@@ -158,13 +122,10 @@ extension _CBORDecoder {
             return containers
         }
 
-        init(data: ArraySlice<UInt8>, codingPath: [CodingKey], userInfo: [CodingUserInfoKey : Any], options: CodableCBORDecoder._Options, currentDepth: Int = 0, isByteString: Bool = false) {
-            self.codingPath = codingPath
-            self.userInfo = userInfo
+        init(data: ArraySlice<UInt8>, context: CodingContext<CodableCBORDecoder._Options>, isByteString: Bool = false) {
+            self.context = context
             self.data = data
             self.index = self.data.startIndex
-            self.options = options
-            self.currentDepth = currentDepth
             self.isByteString = isByteString
         }
 
@@ -207,8 +168,10 @@ extension _CBORDecoder.UnkeyedContainer: UnkeyedDecodingContainer {
         switch try self.nestedContainer(at: self.currentIndex) {
         case let singleValueContainer as _CBORDecoder.SingleValueContainer:
             return singleValueContainer.decodeNil()
+
         case is _CBORDecoder.UnkeyedContainer, is _CBORDecoder.KeyedContainer<AnyCodingKey>:
             return false
+
         default:
             let context = DecodingError.Context(codingPath: self.codingPath, debugDescription: "cannot decode nil for index: \(self.currentIndex)")
             throw DecodingError.typeMismatch(Any?.self, context)
@@ -220,19 +183,17 @@ extension _CBORDecoder.UnkeyedContainer: UnkeyedDecodingContainer {
         defer { self.currentIndex += 1 }
 
         let container = try self.nestedContainer(at: self.currentIndex)
-        let innerDecoder = _CBORDecoder(data: container.data, options: self.options, currentDepth: self.currentDepth + 1)
-        innerDecoder.codingPath = self.codingPath + [AnyCodingKey(intValue: self.currentIndex)]
-        innerDecoder.userInfo = self.userInfo
-        return try innerDecoder.decode(type)
+        let context = self.context.deeper().nested(at: AnyCodingKey(intValue: self.currentIndex))
+        return try _CBORDecoder(data: container.data, context: context).decode(type)
     }
 
-    func nestedUnkeyedContainer() throws -> UnkeyedDecodingContainer {
+    func nestedUnkeyedContainer() throws -> any UnkeyedDecodingContainer {
         try checkCanDecodeValue()
         defer { self.currentIndex += 1 }
 
         guard let container = try self.nestedContainer(at: self.currentIndex) as? _CBORDecoder.UnkeyedContainer else {
             throw DecodingError.typeMismatch(
-                UnkeyedDecodingContainer.self,
+                (any UnkeyedDecodingContainer).self,
                 DecodingError.Context(codingPath: self.codingPath, debugDescription: "Cannot decode a nested unkeyed container at index \(self.currentIndex)")
             )
         }
@@ -253,21 +214,18 @@ extension _CBORDecoder.UnkeyedContainer: UnkeyedDecodingContainer {
 
         let container = _CBORDecoder.KeyedContainer<NestedKey>(
             data: anyCodingKeyContainer.data,
-            codingPath: anyCodingKeyContainer.codingPath,
-            userInfo: anyCodingKeyContainer.userInfo,
-            options: anyCodingKeyContainer.options,
-            currentDepth: anyCodingKeyContainer.currentDepth
+            context: anyCodingKeyContainer.context
         )
         return KeyedDecodingContainer(container)
     }
 
-    func superDecoder() throws -> Decoder {
-        return _CBORDecoder(data: self.data, options: self.options, currentDepth: self.currentDepth + 1)
+    func superDecoder() throws -> any Decoder {
+        return _CBORDecoder(data: self.data, context: CodingContext(options: self.options, currentDepth: self.context.currentDepth + 1))
     }
 }
 
 extension _CBORDecoder.UnkeyedContainer {
-    func decodeContainer() throws -> CBORDecodingContainer {
+    func decodeContainer() throws -> any CBORDecodingContainer {
         try checkCanDecodeValue()
         defer { self.currentIndex += 1 }
 
@@ -277,61 +235,63 @@ extension _CBORDecoder.UnkeyedContainer {
         let format = try self.readByte()
 
         switch format {
-        // Integers
         case 0x00...0x1b, 0x20...0x3b:
             length = try getLengthOfItem(format: format, startIndex: startIndex)
-        // Byte strings
+
         case 0x40...0x5b:
             length = try getLengthOfItem(format: format, startIndex: startIndex)
-        // Terminated by break
+
         case 0x5f:
-            // TODO: Is this ever going to get hit?
             throw DecodingError.dataCorruptedError(in: self, debugDescription: "Handling byte strings with break bytes is not supported yet")
-        // UTF8 strings
+
         case 0x60...0x7b:
             length = try getLengthOfItem(format: format, startIndex: startIndex)
-        // Terminated by break
+
         case 0x7f:
-            // FIXME
             throw DecodingError.dataCorruptedError(in: self, debugDescription: "Handling UTF8 strings with break bytes is not supported yet")
-        // Arrays
+
         case 0x80...0x9f:
-            let container = _CBORDecoder.UnkeyedContainer(data: self.data.suffix(from: startIndex), codingPath: self.nestedCodingPath, userInfo: self.userInfo, options: self.options, currentDepth: self.currentDepth)
+            let container = _CBORDecoder.UnkeyedContainer(
+                data: self.data.suffix(from: startIndex),
+                context: self.nestedContext
+            )
             _ = try container.nestedContainers()
 
             self.index = container.index
-            // Ensure that we're moving the index along for indefinite arrays so
-            // that we don't try and decode the break byte (0xff)
             if format == 0x9f {
                 if self.data.suffix(from: self.index).count > 0 {
                     self.index = self.index.advanced(by: 1)
                 }
             }
             return container
-        // Maps
+
         case 0xa0...0xbf:
-            let container = _CBORDecoder.KeyedContainer<AnyCodingKey>(data: self.data.suffix(from: startIndex), codingPath: self.nestedCodingPath, userInfo: self.userInfo, options: self.options, currentDepth: self.currentDepth)
-            let _ = try container.nestedContainers() // FIXME
+            let container = _CBORDecoder.KeyedContainer<AnyCodingKey>(
+                data: self.data.suffix(from: startIndex),
+                context: self.nestedContext
+            )
+            let _ = try container.nestedContainers()
 
             self.index = container.index
-            // Ensure that we're moving the index along for indefinite arrays so
-            // that we don't try and decode the break byte (0xff)
             if format == 0xbf {
                 if self.data.suffix(from: self.index).count > 0 {
                     self.index = self.index.advanced(by: 1)
                 }
             }
             return container
+
         case 0xc0:
             throw DecodingError.dataCorruptedError(in: self, debugDescription: "Handling text-based date/time is not supported yet")
-        // Tagged value (epoch-baed date/time)
+
         case 0xc1:
             length = try getLengthOfItem(format: try self.peekByte(), startIndex: startIndex.advanced(by: 1)) + 1
+
         case 0xc2...0xdb:
-            // FIXME
             throw DecodingError.dataCorruptedError(in: self, debugDescription: "Handling tags (other than epoch-based date/time) is not supported yet")
+
         case 0xe0...0xfb, 0xff:
             length = try getLengthOfItem(format: format, startIndex: startIndex.advanced(by: 1))
+
         default:
             throw DecodingError.dataCorruptedError(in: self, debugDescription: "Invalid format: \(format)")
         }
@@ -347,76 +307,33 @@ extension _CBORDecoder.UnkeyedContainer {
 
         self.index = range.upperBound
 
-        let container = _CBORDecoder.SingleValueContainer(
+        return _CBORDecoder.SingleValueContainer(
             data: self.data[range.startIndex..<(range.endIndex)],
-            codingPath: self.codingPath,
-            userInfo: self.userInfo,
-            options: self.options,
-            currentDepth: self.currentDepth
+            context: self.context
         )
-        return container
     }
 
     func getLengthOfItem(format: UInt8, startIndex: Data.Index) throws -> Int {
         switch format {
-        // Integers
-        // Small positive and negative integers
-        case 0x00...0x17, 0x20...0x37:
-            return 0
-        // UInt8 in following byte
-        case 0x18, 0x38:
-            return 1
-        // UInt16 in following bytes
-        case 0x19, 0x39:
-            return 2
-        // UInt32 in following bytes
-        case 0x1a, 0x3a:
-            return 4
-        // UInt64 in following bytes
-        case 0x1b, 0x3b:
-            return 8
-        // Byte strings
-        case 0x40...0x57:
-            return Int(format & 0x1f)
-        case 0x58:
-            let remainingData = self.data.suffix(from: startIndex.advanced(by: 1))
-            return try CBORDecoder(input: remainingData).readLength(format, base: 0x40) + 1
-        case 0x59:
-            let remainingData = self.data.suffix(from: startIndex.advanced(by: 1))
-            return try CBORDecoder(input: remainingData).readLength(format, base: 0x40) + 2
-        case 0x5a:
-            let remainingData = self.data.suffix(from: startIndex.advanced(by: 1))
-            return try CBORDecoder(input: remainingData).readLength(format, base: 0x40) + 4
-        case 0x5b:
-            let remainingData = self.data.suffix(from: startIndex.advanced(by: 1))
-            return try CBORDecoder(input: remainingData).readLength(format, base: 0x40) + 8
-        // UTF8 strings
-        case 0x60...0x77:
-            return Int(format & 0x1f)
-        case 0x78:
-            let remainingData = self.data.suffix(from: startIndex.advanced(by: 1))
-            return try CBORDecoder(input: remainingData).readLength(format, base: 0x60) + 1
-        case 0x79:
-            let remainingData = self.data.suffix(from: startIndex.advanced(by: 1))
-            return try CBORDecoder(input: remainingData).readLength(format, base: 0x60) + 2
-        case 0x7a:
-            let remainingData = self.data.suffix(from: startIndex.advanced(by: 1))
-            return try CBORDecoder(input: remainingData).readLength(format, base: 0x60) + 4
-        case 0x7b:
-            let remainingData = self.data.suffix(from: startIndex.advanced(by: 1))
-            return try CBORDecoder(input: remainingData).readLength(format, base: 0x60) + 8
+        case 0x00...0x1b, 0x20...0x3b:
+            return argumentSize(format)
+
+        case 0x40...0x5b, 0x60...0x7b:
+            let decoder = CBORDecoder(input: self.data.suffix(from: startIndex.advanced(by: 1)))
+            return try decoder.readStringLength(format) + argumentSize(format)
+
         case 0xe0...0xf3:
             return 0
+
         case 0xf4, 0xf5, 0xf6, 0xf7, 0xf8:
             return 0
-        case 0xf9:
-            return 2
-        case 0xfa:
-            return 4
-        case 0xfb:
-            return 8
+
+        case 0xf9...0xfb:
+            return argumentSize(format)
+
         case 0xff:
             return 0
+
         default:
             throw DecodingError.dataCorruptedError(in: self, debugDescription: "Invalid format for getting length of item: \(format)")
         }

@@ -1,27 +1,21 @@
 import Foundation
-
-protocol AnyKeyedContainer {
-    var storage: KeyedContainerStorage { get }
-}
-
-final class KeyedContainerStorage {
-    var entries: [AnyCodingKey: CBOREncodingContainer] = [:]
-}
+import IETF_RFC_8949
 
 extension _CBOREncoder {
     final class KeyedContainer<Key: CodingKey>: AnyKeyedContainer {
         var storage: KeyedContainerStorage
 
-        var codingPath: [CodingKey]
-        var userInfo: [CodingUserInfoKey: Any]
+        let context: CodingContext<CodableCBOREncoder._Options>
 
-        let options: CodableCBOREncoder._Options
+        var codingPath: [any CodingKey] { context.codingPath }
 
-        init(storage: KeyedContainerStorage = KeyedContainerStorage(), codingPath: [CodingKey], userInfo: [CodingUserInfoKey : Any], options: CodableCBOREncoder._Options) {
+        var userInfo: [CodingUserInfoKey: Any] { context.userInfo }
+
+        var options: CodableCBOREncoder._Options { context.options }
+
+        init(storage: KeyedContainerStorage = KeyedContainerStorage(), context: CodingContext<CodableCBOREncoder._Options>) {
             self.storage = storage
-            self.codingPath = codingPath
-            self.userInfo = userInfo
-            self.options = options
+            self.context = context
         }
     }
 }
@@ -37,25 +31,17 @@ extension _CBOREncoder.KeyedContainer: KeyedEncodingContainerProtocol {
         try container.encode(value)
     }
 
-    private func nestedCodingPath(forKey key: CodingKey) -> [CodingKey] {
-        return self.codingPath + [key]
-    }
-
-    private func nestedSingleValueContainer(forKey key: Key) -> SingleValueEncodingContainer {
+    private func nestedSingleValueContainer(forKey key: Key) -> any SingleValueEncodingContainer {
         let container = _CBOREncoder.SingleValueContainer(
-            codingPath: self.nestedCodingPath(forKey: key),
-            userInfo: self.userInfo,
-            options: self.options
+            context: self.context.nested(at: key)
         )
         self.storage.entries[anyCodingKeyForKey(key)] = container
         return container
     }
 
-    func nestedUnkeyedContainer(forKey key: Key) -> UnkeyedEncodingContainer {
+    func nestedUnkeyedContainer(forKey key: Key) -> any UnkeyedEncodingContainer {
         let container = _CBOREncoder.UnkeyedContainer(
-            codingPath: self.nestedCodingPath(forKey: key),
-            userInfo: self.userInfo,
-            options: self.options
+            context: self.context.nested(at: key)
         )
         self.storage.entries[anyCodingKeyForKey(key)] = container
         return container
@@ -63,9 +49,7 @@ extension _CBOREncoder.KeyedContainer: KeyedEncodingContainerProtocol {
 
     func nestedContainer<NestedKey: CodingKey>(keyedBy keyType: NestedKey.Type, forKey key: Key) -> KeyedEncodingContainer<NestedKey> {
         let container = _CBOREncoder.KeyedContainer<NestedKey>(
-            codingPath: self.nestedCodingPath(forKey: key),
-            userInfo: self.userInfo,
-            options: self.options
+            context: self.context.nested(at: key)
         )
         self.storage.entries[anyCodingKeyForKey(key)] = container
         return KeyedEncodingContainer(container)
@@ -75,20 +59,15 @@ extension _CBOREncoder.KeyedContainer: KeyedEncodingContainerProtocol {
         return AnyCodingKey(key, useStringKey: self.options.useStringKeys)
     }
 
-    func superEncoder() -> Encoder {
-        // Use a special "super" key for encoding class hierarchies
+    func superEncoder() -> any Encoder {
         let superKey = AnyCodingKey(stringValue: "super")
-        let encoder = _CBOREncoder(options: self.options)
-        encoder.codingPath = self.codingPath + [superKey]
-        encoder.userInfo = self.userInfo
+        let encoder = _CBOREncoder(context: self.context.nested(at: superKey))
         self.storage.entries[superKey] = encoder
         return encoder
     }
 
-    func superEncoder(forKey key: Key) -> Encoder {
-        let encoder = _CBOREncoder(options: self.options)
-        encoder.codingPath = self.nestedCodingPath(forKey: key)
-        encoder.userInfo = self.userInfo
+    func superEncoder(forKey key: Key) -> any Encoder {
+        let encoder = _CBOREncoder(context: self.context.nested(at: key))
         self.storage.entries[anyCodingKeyForKey(key)] = encoder
         return encoder
     }
@@ -96,10 +75,7 @@ extension _CBOREncoder.KeyedContainer: KeyedEncodingContainerProtocol {
 
 extension _CBOREncoder.KeyedContainer: CBOREncodingContainer {
     var data: Data {
-        // TODO: Check that this works for all sizes of map
-        var data: [UInt8] = []
-        data = storage.entries.count.encode()
-        data[0] = data[0] | 0b101_00000
+        var data = IETF.RFC.`8949`.Token.map(IETF.RFC.`8949`.Length(storage.entries.count)).bytes
         func encodeKey(_ key: AnyCodingKey) -> [UInt8] {
             if let intValue = key.intValue {
                 return intValue.encode(options: options.toCBOROptions())
