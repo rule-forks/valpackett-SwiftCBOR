@@ -21,11 +21,13 @@ let package = Package(
             url: "https://github.com/x-sheep/swift-property-based.git",
             revision: "fbc0b8b83afc91e159ed62ba2024da8029ab7c97"
         ),
+        .package(url: "https://github.com/rule-codes/product", branch: "main", traits: ["Macro"]),
     ],
     targets: [
         .target(
             name: "SwiftCBOR",
             dependencies: [
+                .product(name: "Product Macro", package: "product"),
                 .product(name: "IEEE 754", package: "ieee-754"),
                 .product(name: "IETF RFC 8949", package: "ietf-rfc-8949"),
             ],
