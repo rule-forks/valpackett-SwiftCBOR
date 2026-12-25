@@ -66,7 +66,7 @@ func getDateFromTimestamp(_ item: CBOR) throws -> Date {
 extension CBORDecoder {
 
     private func readHead(_ b: UInt8) throws -> IETF.RFC.`8949`.Token? {
-        try IETF.RFC.`8949`.Token(initial: b, argument: try self.istream.popBytes(argumentSize(b)))
+        try IETF.RFC.`8949`.Token(header: b, argument: try self.istream.popBytes(argumentSize(b)))
     }
 
     private func readLength(_ argument: IETF.RFC.`8949`.Argument) throws(CBORError) -> Int {

@@ -37,19 +37,13 @@ extension IETF.RFC.`8949`.Token {
         withCBOROutput { IETF.RFC.`8949`.append(head: self, to: &$0) }
     }
 
-    init?(initial: UInt8, argument: ArraySlice<UInt8>) throws(CBORError) {
+    init?(header initial: UInt8, argument: ArraySlice<UInt8>) throws(CBORError) {
         if initial == 0xff {
             self = .break
             return
         }
-        var head: [UInt8] = []
-        head.reserveCapacity(1 + argument.count)
-        head.append(initial)
-        head.append(contentsOf: argument)
-        var reader = IETF.RFC.`8949`.Reader(head, depth: 1)
         do throws(IETF.RFC.`8949`.Error) {
-            guard case .token(let token) = try reader.next() else { throw .truncated(at: head.count) }
-            self = token
+            self = try IETF.RFC.`8949`.Token(initial: initial, argument: argument)
         } catch {
             switch error {
             case .truncated: throw .unfinishedSequence

@@ -222,7 +222,7 @@ extension CBORDecodingContainer {
     func readArgument(_ format: UInt8) throws -> UInt64 {
         let bytes = try self.peek(argumentSize(format))
         self.index += bytes.count
-        switch try IETF.RFC.`8949`.Token(initial: format, argument: bytes) {
+        switch try IETF.RFC.`8949`.Token(header: format, argument: bytes) {
         case .bytes(.definite(let argument)), .array(.definite(let argument)), .map(.definite(let argument)):
             return argument.value
 
