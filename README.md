@@ -46,6 +46,11 @@ Some malformed input stops the original's process where this package throws an e
 
 No rule.codes package depends on this one.
 
+## What differs from SwiftCBOR
+
+- input `an integer that does not fit the type asked for`: a `Codable` value gets a `DecodingError` here. SwiftCBOR stops the process.
+- input `a count of items that Int cannot hold`: a `Codable` value gets an error here, or an empty array where the count lies in an array inside it. SwiftCBOR stops the process. Bytes that neither decoder reads as a head, such as a byte-order mark inside a text, can be read as such a count.
+
 ## License
 
 This package's own code is under AGPL 3.0 only, in `LICENSE`. rule.codes sells a commercial licence for it at https://rule.codes. The names, the tests and the code marked above as the original's come from SwiftCBOR, whose authors gave it to the public domain with the text in `UNLICENSE`.

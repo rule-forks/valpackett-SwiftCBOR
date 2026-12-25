@@ -41,7 +41,7 @@ let package = Package(
                 .product(name: "PropertyBased", package: "swift-property-based"),
             ],
             path: "Tests",
-            exclude: ["Adapter", "Info.plist"],
+            exclude: ["Adapter", "Info.plist", "Same Input"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
