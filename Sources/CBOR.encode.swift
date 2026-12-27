@@ -14,13 +14,17 @@ extension CBOR {
 
     public static func encode<T: CBOREncodable>(_ array: [T], asByteString: Bool = false, options: CBOROptions = CBOROptions()) -> [UInt8] {
         guard asByteString else { return encodeArray(array, options: options) }
-        var res = IETF.RFC.`8949`.Token.bytes(IETF.RFC.`8949`.Length(array.count)).bytes
         let size = array.count * MemoryLayout<T>.size
-        let content = array.withUnsafeBytes { unsafe Array($0.prefix(size)) }
-        if isBigEndian || T.self == UInt8.self {
-            res.append(contentsOf: content)
-        } else {
-            res.append(contentsOf: content.reversed())
+        var res: [UInt8] = []
+        res.reserveCapacity(9 + size)
+        IETF.RFC.`8949`.append(head: .bytes(IETF.RFC.`8949`.Length(array.count)), to: &res)
+        array.withUnsafeBytes { buffer in
+            let content = unsafe buffer.prefix(size)
+            if isBigEndian || T.self == UInt8.self {
+                unsafe res.append(contentsOf: content)
+            } else {
+                unsafe res.append(contentsOf: content.reversed())
+            }
         }
         return res
     }
@@ -97,15 +101,15 @@ extension CBOR {
     }
 
     public static func encodeNull() -> [UInt8] {
-        return IETF.RFC.`8949`.Token.simple(22).bytes
+        return [0xf6]
     }
 
     public static func encodeUndefined() -> [UInt8] {
-        return IETF.RFC.`8949`.Token.simple(23).bytes
+        return [0xf7]
     }
 
     public static func encodeBreak() -> [UInt8] {
-        return IETF.RFC.`8949`.Token.break.bytes
+        return [0xff]
     }
 
     public static func encodeHalf(_ x: Float) -> [UInt8] {
@@ -142,27 +146,27 @@ extension CBOR {
     }
 
     public static func encodeBool(_ x: Bool) -> [UInt8] {
-        return IETF.RFC.`8949`.Token.simple(x ? 21 : 20).bytes
+        return x ? [0xf5] : [0xf4]
     }
 
     public static func encodeArrayStreamStart() -> [UInt8] {
-        return IETF.RFC.`8949`.Token.array(.indefinite).bytes
+        return [0x9f]
     }
 
     public static func encodeMapStreamStart() -> [UInt8] {
-        return IETF.RFC.`8949`.Token.map(.indefinite).bytes
+        return [0xbf]
     }
 
     public static func encodeStringStreamStart() -> [UInt8] {
-        return IETF.RFC.`8949`.Token.text(.indefinite).bytes
+        return [0x7f]
     }
 
     public static func encodeByteStringStreamStart() -> [UInt8] {
-        return IETF.RFC.`8949`.Token.bytes(.indefinite).bytes
+        return [0x5f]
     }
 
     public static func encodeStreamEnd() -> [UInt8] {
-        return IETF.RFC.`8949`.Token.break.bytes
+        return [0xff]
     }
 
     public static func encodeArrayChunk<T: CBOREncodable>(_ chunk: [T], options: CBOROptions = CBOROptions()) -> [UInt8] {
