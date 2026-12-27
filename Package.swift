@@ -19,7 +19,7 @@ let package = Package(
         .package(url: "https://github.com/rule-codes/ietf-rfc-8949", branch: "main"),
         .package(
             url: "https://github.com/x-sheep/swift-property-based.git",
-            revision: "fbc0b8b83afc91e159ed62ba2024da8029ab7c97"
+            from: "2.1.0"
         ),
         .package(url: "https://github.com/rule-codes/product", branch: "main", traits: ["Macro"]),
     ],
