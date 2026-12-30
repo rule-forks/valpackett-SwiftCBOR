@@ -1,8 +1,8 @@
 # valpackett-SwiftCBOR
 
-Building this package gives a work under the AGPL 3.0 (`LICENSE`) or under rule.codes' commercial licence, sold at https://rule.codes.
+A fork of [valpackett/SwiftCBOR](https://github.com/valpackett/SwiftCBOR) 0.7.1: its API over rule.codes' packages. Not affiliated with valpackett.
 
-A fork of `valpackett/SwiftCBOR`. Not affiliated with `valpackett`.
+The original is the work of valpackett, under the Unlicense, and is available at the link above. Its code in this fork keeps that licence and its notice (`UNLICENSE`). rule.codes' own code is under the AGPL 3.0 only, so the package as a whole is under the AGPL 3.0 (`LICENSE`), or under the [commercial licence](https://rule.codes/licence), which is not on sale yet.
 
 The API of [SwiftCBOR](https://github.com/valpackett/SwiftCBOR) 0.7.1, over rule.codes.
 
@@ -53,6 +53,11 @@ No rule.codes package depends on this one.
 - input `an integer that does not fit the type asked for`: a `Codable` value gets a `DecodingError` here. SwiftCBOR stops the process.
 - input `a count of items that Int cannot hold`: a `Codable` value gets an error here, or an empty array where the count lies in an array inside it. SwiftCBOR stops the process. Bytes that neither decoder reads as a head, such as a byte-order mark inside a text, can be read as such a count.
 
+## Notice
+
+The names, the tests and the code marked above as the original's come from SwiftCBOR, whose authors gave it to the public domain with the text in `UNLICENSE`.
+
 ## License
 
-This package's own code is under AGPL 3.0 only, in `LICENSE`. rule.codes sells a commercial licence for it at https://rule.codes. The names, the tests and the code marked above as the original's come from SwiftCBOR, whose authors gave it to the public domain with the text in `UNLICENSE`.
+- rule.codes' own code: the AGPL 3.0 only (`LICENSE`), or the [commercial licence](https://rule.codes/licence), which is not on sale yet.
+- The original's code: the Unlicense (`UNLICENSE`).
